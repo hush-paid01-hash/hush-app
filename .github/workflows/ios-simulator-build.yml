@@ -90,7 +90,15 @@ jobs:
 
           SCHEME="$INPUT_SCHEME"
           if [ -z "$SCHEME" ]; then
-            SCHEME=$(xcodebuild "$CONTAINER_FLAG" "$CONTAINER_PATH" -list -json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d.get("workspace") or d.get("project") or {}; s=r.get("schemes",[]); sys.exit(1) if not s else print(s[0])')
+            SCHEME=$(xcodebuild "$CONTAINER_FLAG" "$CONTAINER_PATH" -list -json | python3 -c '
+          import json, os, sys
+          data = json.load(sys.stdin)
+          schemes = (data.get("workspace") or data.get("project") or {}).get("schemes", [])
+          name = os.path.splitext(os.path.basename(sys.argv[1]))[0]
+          if name not in schemes:
+              sys.exit(f"ERROR: No scheme matching {name!r}; specify a scheme explicitly. Available schemes: {schemes}")
+          print(name)
+          ' "$CONTAINER_PATH")
           fi
 
           echo "Building $CONTAINER_FLAG $CONTAINER_PATH (scheme=$SCHEME, config=$BUILD_CONFIG)"
