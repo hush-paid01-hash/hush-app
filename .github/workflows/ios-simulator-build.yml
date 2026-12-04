@@ -1,6 +1,9 @@
 name: Build iOS Simulator App
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       scheme:
@@ -87,15 +90,7 @@ jobs:
 
           SCHEME="$INPUT_SCHEME"
           if [ -z "$SCHEME" ]; then
-            SCHEME=$(xcodebuild "$CONTAINER_FLAG" "$CONTAINER_PATH" -list -json | python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-root = data.get("workspace") or data.get("project") or {}
-schemes = root.get("schemes", [])
-if not schemes:
-    sys.exit(1)
-print(schemes[0])
-')
+            SCHEME=$(xcodebuild "$CONTAINER_FLAG" "$CONTAINER_PATH" -list -json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d.get("workspace") or d.get("project") or {}; s=r.get("schemes",[]); sys.exit(1) if not s else print(s[0])')
           fi
 
           echo "Building $CONTAINER_FLAG $CONTAINER_PATH (scheme=$SCHEME, config=$BUILD_CONFIG)"
