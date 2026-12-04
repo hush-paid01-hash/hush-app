@@ -12,6 +12,9 @@
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
   },
+  "overrides": {
+    "minimatch": "11.0.8"
+  },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
