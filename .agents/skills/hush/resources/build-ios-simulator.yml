@@ -1,0 +1,132 @@
+name: Build iOS Simulator App
+
+on:
+  workflow_dispatch:
+    inputs:
+      scheme:
+        description: "Xcode scheme to build (leave empty to auto-detect)"
+        required: false
+        default: ""
+      configuration:
+        description: "Build configuration (Debug or Release)"
+        required: false
+        default: "Debug"
+
+jobs:
+  build-ios-simulator:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install JS dependencies (if Expo / React Native)
+        if: hashFiles('package.json') != ''
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f yarn.lock ]; then
+            yarn install --frozen-lockfile
+          else
+            npm install
+          fi
+          if grep -q '"expo"' package.json && [ ! -d ios ]; then
+            npx expo prebuild --platform ios --non-interactive
+          fi
+
+      - name: Install CocoaPods (if Podfile exists)
+        run: |
+          if [ -f ios/Podfile ]; then
+            (cd ios && pod install)
+          elif [ -f Podfile ]; then
+            pod install
+          else
+            echo "No Podfile found; skipping CocoaPods."
+          fi
+
+      - name: Build .app for iOS Simulator
+        env:
+          INPUT_SCHEME: ${{ inputs.scheme }}
+          BUILD_CONFIG: ${{ inputs.configuration || 'Debug' }}
+        run: |
+          set -euo pipefail
+
+          CONTAINER_FLAG=""
+          CONTAINER_PATH=""
+          for search_dir in . ios; do
+            ws=$(find "$search_dir" -maxdepth 2 -name "*.xcworkspace" ! -path "*/project.xcworkspace" | head -n 1 || true)
+            if [ -n "$ws" ]; then
+              CONTAINER_FLAG="-workspace"
+              CONTAINER_PATH="$ws"
+              break
+            fi
+          done
+
+          if [ -z "$CONTAINER_PATH" ]; then
+            for search_dir in . ios; do
+              proj=$(find "$search_dir" -maxdepth 2 -name "*.xcodeproj" | head -n 1 || true)
+              if [ -n "$proj" ]; then
+                CONTAINER_FLAG="-project"
+                CONTAINER_PATH="$proj"
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$CONTAINER_PATH" ]; then
+            echo "ERROR: No .xcworkspace or .xcodeproj found." >&2
+            exit 1
+          fi
+
+          SCHEME="$INPUT_SCHEME"
+          if [ -z "$SCHEME" ]; then
+            SCHEME=$(xcodebuild "$CONTAINER_FLAG" "$CONTAINER_PATH" -list -json | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+root = data.get("workspace") or data.get("project") or {}
+schemes = root.get("schemes", [])
+if not schemes:
+    sys.exit(1)
+print(schemes[0])
+')
+          fi
+
+          echo "Building $CONTAINER_FLAG $CONTAINER_PATH (scheme=$SCHEME, config=$BUILD_CONFIG)"
+          xcodebuild \
+            "$CONTAINER_FLAG" "$CONTAINER_PATH" \
+            -scheme "$SCHEME" \
+            -configuration "$BUILD_CONFIG" \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package .app bundle as zip
+        env:
+          BUILD_CONFIG: ${{ inputs.configuration || 'Debug' }}
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find "build/DerivedData/Build/Products/${BUILD_CONFIG}-iphonesimulator" -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: Built .app bundle not found." >&2
+            exit 1
+          fi
+          mkdir -p dist
+          APP_NAME=$(basename "$APP_PATH" .app)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "dist/${APP_NAME}-iphonesimulator.zip"
+          ls -lh dist/
+
+      - name: Upload iOS Simulator .app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-app
+          path: dist/*-iphonesimulator.zip
+          retention-days: 14
