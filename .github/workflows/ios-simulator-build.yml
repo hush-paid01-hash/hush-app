@@ -40,6 +40,8 @@ jobs:
           else
             npm install
           fi
+          # Remove when the upstream Swift concurrency fix is released: https://github.com/expo/expo/pull/54073
+          git apply .github/patches/expo-modules-jsi-xcode.patch
           if grep -q '"expo"' package.json && [ ! -d ios ]; then
             npx expo prebuild --platform ios --non-interactive
           fi
